@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D 音頻律動 - 循環全螢幕版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        /* 極簡深色背景 */
+        body { margin: 0; overflow: hidden; background-color: #050505; color: white; font-family: 'Inter', sans-serif; }
+        canvas { display: block; }
+        
+        /* 初始遮罩層 */
+        .ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+            transition: opacity 0.5s ease;
+            background: #000;
+        }
+
+        .controls-start {
+            pointer-events: auto;
+            display: flex;
+            gap: 1.5rem;
+        }
+
+        .btn-start {
+            background: transparent;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            padding: 1rem 3rem;
+            border-radius: 0; /* 極簡方角 */
+            cursor: pointer;
+            transition: all 0.3s ease;
+            text-transform: uppercase;
+            letter-spacing: 4px;
+            font-size: 0.8rem;
+            color: #fff;
+        }
+
+        .btn-start:hover {
+            background: #fff;
+            color: #000;
+            border-color: #fff;
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.5);
+        }
+
+        /* 專業播放器面板 - 極簡化 */
+        #player-panel {
+            position: absolute;
+            bottom: 40px;
+            left: 40px;
+            width: 320px;
+            background: transparent; /* 透明背景 */
+            padding: 0;
+            display: none;
+            flex-direction: column;
+            gap: 10px;
+            pointer-events: auto;
+            z-index: 30;
+        }
+
+        /* 錄影狀態指示燈 */
+        .recording-indicator {
+            width: 10px;
+            height: 10px;
+            background-color: #ff0000;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 8px;
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 1; box-shadow: 0 0 0 0 rgba(255, 0, 0, 0.7); }
+            70% { opacity: 0.5; box-shadow: 0 0 0 10px rgba(255, 0, 0, 0); }
+            100% { opacity: 1; box-shadow: 0 0 0 0 rgba(255, 0, 0, 0); }
+        }
+
+        /* 進度條樣式 */
+        .seek-bar-container {
+            width: 100%;
+            height: 2px;
+            background: rgba(255, 255, 255, 0.2);
+            position: relative;
+            cursor: pointer;
+            overflow: hidden;
+            margin-top: 10px;
+        }
+
+        #seek-progress {
+            height: 100%;
+            background: #fff;
+            width: 0%;
+        }
+
+        /* 音量條 */
+        .volume-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            width: 80px;
+        }
+
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 2px;
+            background: rgba(255, 255, 255, 0.3);
+        }
+
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 10px;
+            width: 10px;
+            background: #fff;
+            cursor: pointer;
+            margin-top: -4px;
+            border-radius: 50%;
+        }
+
+        .btn-icon {
+            background: none;
+            border: none;
+            color: rgba(255,255,255,0.7);
+            cursor: pointer;
+            transition: color 0.3s;
+        }
+        .btn-icon:hover { color: #fff; }
+
+        .btn-text {
+            border: 1px solid rgba(255,255,255,0.3);
+            color: white;
+            padding: 5px 15px;
+            font-size: 10px;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            transition: all 0.3s;
+            background: transparent;
+            cursor: pointer;
+        }
+        .btn-text:hover { background: white; color: black; }
+        .btn-text.active { background: white; color: black; }
+        .btn-text.recording { background: #cc0000; border-color: #cc0000; color: white; }
+
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+    <!-- 啟動頁面 -->
+    <div class="ui-overlay" id="overlay">
+        <h1 class="text-3xl mb-16 font-light tracking-[1em] text-white" style="text-shadow: 0 0 30px rgba(255,255,255,0.2);">OBSIDIAN</h1>
+        
+        <div class="controls-start">
+            <button class="btn-start" id="micBtn">MIC</button>
+            <button class="btn-start" id="uploadBtn">FILE</button>
+            <input type="file" id="fileInput" class="hidden" accept="audio/*">
+        </div>
+    </div>
+
+    <!-- 播放器 UI -->
+    <div id="player-panel">
+        <div class="flex justify-between items-end mb-2">
+            <div class="flex flex-col">
+                <span id="track-name" class="text-xs font-light tracking-widest text-white uppercase mb-1">NO TRACK</span>
+                <span id="time-display" class="text-[10px] text-gray-500 font-mono">00:00 / 00:00</span>
+            </div>
+            
+            <!-- 上方控制區 -->
+            <div class="flex items-center gap-2">
+                <!-- 模式切換 -->
+                <button id="modeBtn" class="btn-text" style="min-width: 80px;">MODE: SPHERE</button>
+                
+                <!-- 循環播放 -->
+                <button id="loopBtn" class="btn-text">LOOP: OFF</button>
+
+                <!-- 錄影 -->
+                <div id="recording-status" class="hidden items-center ml-2">
+                    <span class="recording-indicator"></span>
+                </div>
+                <button id="recordBtn" class="btn-text">REC</button>
+            </div>
+        </div>
+
+        <!-- 進度條 -->
+        <div class="seek-bar-container" id="seek-container">
+            <div id="seek-progress"></div>
+        </div>
+
+        <!-- 控制按鈕列 -->
+        <div class="flex items-center justify-between mt-4">
+            <div class="flex items-center gap-6">
+                <button id="playPauseBtn" class="btn-icon hover:scale-110 transition-transform">
+                    <svg id="play-icon" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                    <svg id="pause-icon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+                </button>
+                
+                <div class="volume-container">
+                    <input type="range" id="volume-slider" min="0" max="1" step="0.01" value="1">
+                </div>
+            </div>
+
+            <!-- 右下角功能鍵 -->
+            <div class="flex items-center gap-4">
+                <button id="fullscreenBtn" class="text-[10px] text-gray-500 hover:text-white tracking-widest uppercase transition-colors">
+                    FULL
+                </button>
+                <button id="closeBtn" class="text-[10px] text-gray-500 hover:text-white tracking-widest uppercase transition-colors">
+                    CLOSE
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <audio id="audioElement" crossorigin="anonymous"></audio>
+
+    <script>
+        let scene, camera, renderer, mainMesh;
+        let originalPositions; // 恢復頂點儲存
+        let audioContext, analyser, dataArray, source, dest;
+        let isInitialized = false;
+        let isMicMode = false;
+        let isLiquidMode = false; // 模式狀態
+        
+        // 錄影相關變數
+        let mediaRecorder;
+        let recordedChunks = [];
+        let isRecording = false;
+
+        const audioElement = document.getElementById('audioElement');
+        const fileInput = document.getElementById('fileInput');
+        const recordBtn = document.getElementById('recordBtn');
+        const modeBtn = document.getElementById('modeBtn');
+        const loopBtn = document.getElementById('loopBtn');
+        const fullscreenBtn = document.getElementById('fullscreenBtn');
+        const recordingStatus = document.getElementById('recording-status');
+
+        // UI 元素
+        const playPauseBtn = document.getElementById('playPauseBtn');
+        const playIcon = document.getElementById('play-icon');
+        const pauseIcon = document.getElementById('pause-icon');
+        const timeDisplay = document.getElementById('time-display');
+        const progressBar = document.getElementById('seek-progress');
+        const seekContainer = document.getElementById('seek-container');
+        const volumeSlider = document.getElementById('volume-slider');
+        const trackNameDisplay = document.getElementById('track-name');
+
+        function initScene() {
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x050505, 0.01);
+            
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 110;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.physicallyCorrectLights = true;
+            renderer.outputEncoding = THREE.sRGBEncoding;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.0;
+            document.body.appendChild(renderer.domElement);
+
+            // --- 燈光系統 (配合米色調整) ---
+            
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.2); 
+            scene.add(ambientLight);
+            
+            // 主光源：溫暖的白光
+            const light1 = new THREE.DirectionalLight(0xffffee, 3.0);
+            light1.position.set(20, 30, 20);
+            scene.add(light1);
+
+            // 補光：暖色調
+            const light2 = new THREE.DirectionalLight(0xffddaa, 1.5);
+            light2.position.set(-20, -10, 10);
+            scene.add(light2);
+
+            // 輪廓光：改為亮白色，增強米色的通透感
+            const rimLight = new THREE.SpotLight(0xffffff, 8);
+            rimLight.position.set(0, 10, -50);
+            rimLight.lookAt(0, 0, 0);
+            scene.add(rimLight);
+
+            // --- 主體：米色金屬球 ---
+            const geometry = new THREE.IcosahedronGeometry(22, 5); // 保持高細節
+            
+            // 儲存原始頂點位置 (為了液態變形)
+            const posAttribute = geometry.attributes.position;
+            originalPositions = new Float32Array(posAttribute.count * 3);
+            for (let i = 0; i < posAttribute.count; i++) {
+                originalPositions[i * 3] = posAttribute.getX(i);
+                originalPositions[i * 3 + 1] = posAttribute.getY(i);
+                originalPositions[i * 3 + 2] = posAttribute.getZ(i);
+            }
+
+            // 米色材質 (Champagne Beige)
+            const material = new THREE.MeshStandardMaterial({
+                color: 0xEFE0C5,       // 香檳米色
+                roughness: 0.15,       // 稍微增加一點點粗糙度，讓米色更有質感
+                metalness: 0.8,        // 金屬感稍微降低，避免變成深色金屬
+                emissive: 0x000000,    // 初始不發光
+                emissiveIntensity: 0,
+                flatShading: false,
+            });
+
+            mainMesh = new THREE.Mesh(geometry, material);
+            scene.add(mainMesh);
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        // --- 模式切換功能 ---
+        modeBtn.onclick = () => {
+            isLiquidMode = !isLiquidMode;
+            modeBtn.innerText = isLiquidMode ? "MODE: LIQUID" : "MODE: SPHERE";
+            modeBtn.classList.toggle("active");
+            
+            // 如果切換回球體，必須重置頂點
+            if (!isLiquidMode) {
+                resetGeometry();
+            }
+        };
+        
+        // --- 循環播放功能 ---
+        loopBtn.onclick = () => {
+            audioElement.loop = !audioElement.loop;
+            loopBtn.innerText = audioElement.loop ? "LOOP: ON" : "LOOP: OFF";
+            loopBtn.classList.toggle("active");
+        };
+
+        // --- 全螢幕功能 ---
+        fullscreenBtn.onclick = () => {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen();
+                fullscreenBtn.innerText = "EXIT";
+            } else {
+                if (document.exitFullscreen) {
+                    document.exitFullscreen();
+                    fullscreenBtn.innerText = "FULL";
+                }
+            }
+        };
+
+        function resetGeometry() {
+            const positions = mainMesh.geometry.attributes.position;
+            for (let i = 0; i < positions.count; i++) {
+                positions.setXYZ(
+                    i,
+                    originalPositions[i * 3],
+                    originalPositions[i * 3 + 1],
+                    originalPositions[i * 3 + 2]
+                );
+            }
+            positions.needsUpdate = true;
+            // 讓縮放也平滑回到 1
+            mainMesh.scale.set(1, 1, 1);
+        }
+
+        function setupAudio(audioSource) {
+            if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            if (analyser) analyser.disconnect();
+            
+            analyser = audioContext.createAnalyser();
+            analyser.fftSize = 512;
+            analyser.smoothingTimeConstant = 0.7;
+            
+            dest = audioContext.createMediaStreamDestination();
+            audioSource.connect(analyser);
+            analyser.connect(dest);
+            
+            if (!isMicMode) {
+                analyser.connect(audioContext.destination);
+            }
+
+            dataArray = new Uint8Array(analyser.frequencyBinCount);
+            isInitialized = true;
+            document.getElementById('overlay').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('overlay').style.display = 'none';
+                document.getElementById('player-panel').style.display = 'flex';
+            }, 500);
+            animate();
+        }
+
+        // --- 錄影與檔案處理邏輯 ---
+        recordBtn.onclick = () => {
+            if (!isRecording) startRecording();
+            else stopRecording();
+        };
+
+        function startRecording() {
+            if (!isInitialized) return;
+            const canvasStream = renderer.domElement.captureStream(60);
+            const audioStream = dest.stream;
+            const combinedTracks = [...canvasStream.getVideoTracks(), ...audioStream.getAudioTracks()];
+            const combinedStream = new MediaStream(combinedTracks);
+            let mimeType = 'video/webm;codecs=vp9';
+            if (!MediaRecorder.isTypeSupported(mimeType)) mimeType = 'video/webm';
+
+            try {
+                mediaRecorder = new MediaRecorder(combinedStream, { mimeType: mimeType, videoBitsPerSecond: 8000000 });
+            } catch (e) {
+                alert("錄影初始化失敗"); return;
+            }
+
+            recordedChunks = [];
+            mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) recordedChunks.push(e.data); };
+            mediaRecorder.onstop = saveRecording;
+            mediaRecorder.start();
+            isRecording = true;
+            recordBtn.innerText = "STOP";
+            recordBtn.classList.add("recording");
+            recordingStatus.classList.remove("hidden");
+            recordingStatus.classList.add("flex");
+        }
+
+        function stopRecording() {
+            if (!mediaRecorder || mediaRecorder.state === "inactive") return;
+            mediaRecorder.stop();
+            isRecording = false;
+            recordBtn.innerText = "SAVING";
+            recordBtn.classList.remove("recording");
+            recordingStatus.classList.add("hidden");
+            recordingStatus.classList.remove("flex");
+        }
+
+        function saveRecording() {
+            const blob = new Blob(recordedChunks, { type: 'video/webm' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = url;
+            a.download = `obsidian_visual_${Date.now()}.webm`;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+                document.body.removeChild(a);
+                window.URL.revokeObjectURL(url);
+                recordBtn.innerText = "REC";
+            }, 100);
+        }
+
+        async function startMic() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                isMicMode = true;
+                trackNameDisplay.innerText = "MIC INPUT";
+                timeDisplay.innerText = "LIVE";
+                seekContainer.style.opacity = "0.2";
+                seekContainer.style.pointerEvents = "none";
+                if (!audioContext) audioContext = new AudioContext();
+                source = audioContext.createMediaStreamSource(stream);
+                setupAudio(source);
+            } catch (err) { console.error(err); }
+        }
+
+        function handleFile(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            isMicMode = false;
+            let name = file.name.replace(/\.[^/.]+$/, "");
+            trackNameDisplay.innerText = name.length > 20 ? name.substring(0, 20) + "..." : name;
+            seekContainer.style.opacity = "1";
+            seekContainer.style.pointerEvents = "auto";
+            audioElement.src = URL.createObjectURL(file);
+            if (!audioContext) audioContext = new AudioContext();
+            if (!source || !(source instanceof MediaElementAudioSourceNode)) {
+                source = audioContext.createMediaElementSource(audioElement);
+            }
+            setupAudio(source);
+            audioElement.play();
+            updatePlayIcons();
+        }
+
+        function updatePlayIcons() {
+            if (audioElement.paused) {
+                playIcon.classList.remove('hidden');
+                pauseIcon.classList.add('hidden');
+            } else {
+                playIcon.classList.add('hidden');
+                pauseIcon.classList.remove('hidden');
+            }
+        }
+
+        function formatTime(seconds) {
+            const min = Math.floor(seconds / 60);
+            const sec = Math.floor(seconds % 60);
+            return `${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
+        }
+
+        audioElement.ontimeupdate = () => {
+            if (isMicMode) return;
+            const progress = (audioElement.currentTime / audioElement.duration) * 100;
+            progressBar.style.width = `${progress}%`;
+            timeDisplay.innerText = `${formatTime(audioElement.currentTime)} / ${formatTime(audioElement.duration || 0)}`;
+        };
+
+        seekContainer.onclick = (e) => {
+            if (isMicMode) return;
+            const rect = seekContainer.getBoundingClientRect();
+            const pos = (e.clientX - rect.left) / rect.width;
+            audioElement.currentTime = pos * audioElement.duration;
+        };
+
+        volumeSlider.oninput = (e) => {
+            audioElement.volume = e.target.value;
+        };
+
+        playPauseBtn.onclick = () => {
+            if (isMicMode) return;
+            audioElement.paused ? audioElement.play() : audioElement.pause();
+            updatePlayIcons();
+        };
+
+        document.getElementById('closeBtn').onclick = () => {
+            audioElement.pause();
+            document.getElementById('player-panel').style.display = 'none';
+            document.getElementById('overlay').style.display = 'flex';
+            document.getElementById('overlay').style.opacity = '1';
+            fileInput.value = "";
+            stopRecording();
+            if (document.fullscreenElement) document.exitFullscreen();
+        };
+
+        // --- 核心動畫迴圈 ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (isInitialized) {
+                analyser.getByteFrequencyData(dataArray);
+
+                // 計算音量
+                let lowerHalfArray = dataArray.slice(0, dataArray.length * 0.4);
+                let lowerSum = 0;
+                for (let i = 0; i < lowerHalfArray.length; i++) lowerSum += lowerHalfArray[i];
+                let bassVolume = lowerSum / lowerHalfArray.length / 255; 
+
+                // 2. 自體旋轉
+                mainMesh.rotation.y += 0.003;
+                mainMesh.rotation.z += 0.001;
+
+                // 3. 材質發光 (暖金色呼吸燈)
+                const targetEmissive = bassVolume * 0.6; 
+                mainMesh.material.emissive.setHex(0x553311); // 暖金色/琥珀色
+                mainMesh.material.emissiveIntensity = THREE.MathUtils.lerp(mainMesh.material.emissiveIntensity, targetEmissive, 0.1);
+
+                // --- 分流邏輯 ---
+                if (isLiquidMode) {
+                    // *** 液態模式：變形 + 縮放 ***
+                    
+                    // 縮放比較大膽
+                    const targetScale = 1.0 + (bassVolume * 0.6);
+                    mainMesh.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.2);
+
+                    const positions = mainMesh.geometry.attributes.position;
+                    const time = Date.now() * 0.002;
+
+                    for (let i = 0; i < positions.count; i++) {
+                        const ox = originalPositions[i * 3];
+                        const oy = originalPositions[i * 3 + 1];
+                        const oz = originalPositions[i * 3 + 2];
+
+                        // 平滑波紋算法 (嚕溜估溜)
+                        const wave1 = Math.sin(ox * 0.1 + time);
+                        const wave2 = Math.cos(oy * 0.1 + time);
+                        const wave3 = Math.sin(oz * 0.1 + time * 0.5);
+                        
+                        const blobFactor = (wave1 + wave2 + wave3) * 0.3;
+                        const displacement = 1 + (blobFactor * bassVolume * 1.5); 
+
+                        positions.setXYZ(i, ox * displacement, oy * displacement, oz * displacement);
+                    }
+                    mainMesh.geometry.attributes.position.needsUpdate = true;
+
+                } else {
+                    // *** 球體模式：僅縮放 ***
+                    
+                    // 縮放增強：從 0.5 提升到 1.5，讓正圓形的「呼吸感」變得非常強烈
+                    const targetScale = 1.0 + (bassVolume * 1.5); 
+                    // 稍微加快反應速度 (0.2 -> 0.3)
+                    mainMesh.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.3);
+                    
+                    // 這裡不做 setXYZ，因為切換時已經 reset 過了
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = () => {
+            initScene();
+            document.getElementById('micBtn').addEventListener('click', startMic);
+            document.getElementById('uploadBtn').addEventListener('click', () => fileInput.click());
+            fileInput.addEventListener('change', handleFile);
+        };
+    </script>
+</body>
+</html>
